@@ -44,6 +44,7 @@ jobs:
           -scheme "ShadowVim-Package"
           -destination "platform=macOS"
           -only-testing:NvimTests/RPCSessionTests
+          -test-iterations 10
 
   regression:
     name: Package regression tests
