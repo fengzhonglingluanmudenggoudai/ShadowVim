@@ -111,9 +111,9 @@ final class CommandLineMediatorTests: XCTestCase {
         mediator.receive(.flush)
         mediator.receive(show(text: "child", position: 5, firstCharacter: "", prompt: "=", level: 2))
         mediator.receive(.flush)
-        mediator.receive(.cmdlineHide(level: nil))
+        mediator.receive(.cmdlineHide(level: 2))
         mediator.receive(.flush)
-        mediator.receive(.cmdlineHide(level: nil))
+        mediator.receive(.cmdlineHide(level: 1))
         mediator.receive(.flush)
 
         XCTAssertEqual(presenter.actions, [
@@ -228,15 +228,17 @@ final class CommandLineMediatorTests: XCTestCase {
         let presenter = CommandLinePresenterSpy()
         let first = CommandLineMediator(presenter: presenter)
         let second = CommandLineMediator(presenter: presenter)
+        let firstSource = CommandLinePresentationSource(mediator: first)
+        let secondSource = CommandLinePresentationSource(mediator: second)
+        let coordinator = CommandLinePresentationCoordinator()
 
-        first.setActive(true)
+        coordinator.activate(firstSource)
         presenter.actions = []
         first.receive(show(text: "first", position: 5))
         first.receive(.flush)
         XCTAssertEqual(presenter.presentations.map(\.command), [":first"])
 
-        first.setActive(false)
-        second.setActive(true)
+        coordinator.activate(secondSource)
         XCTAssertEqual(Array(presenter.actions.suffix(2)), [.hide, .hide])
 
         let actionCount = presenter.actions.count
@@ -250,6 +252,27 @@ final class CommandLineMediatorTests: XCTestCase {
 
         second.stop() // Mirrors termination/reset of the active app mediator.
         XCTAssertEqual(presenter.actions.last, .hide)
+    }
+
+    func testApplicationDeactivationClearsHUDThroughPresenter() {
+        let presenter = CommandLinePresenterSpy()
+        let mediator = CommandLineMediator(presenter: presenter)
+        let source = CommandLinePresentationSource(mediator: mediator)
+        let coordinator = CommandLinePresentationCoordinator()
+
+        coordinator.activate(source)
+        presenter.actions = []
+        mediator.receive(show(text: "active", position: 6))
+        mediator.receive(.flush)
+        XCTAssertEqual(presenter.presentations.map(\.command), [":active"])
+
+        coordinator.deactivate(source)
+        XCTAssertEqual(presenter.actions.last, .hide)
+
+        let actionCount = presenter.actions.count
+        mediator.receive(show(text: "inactive", position: 0))
+        mediator.receive(.flush)
+        XCTAssertEqual(presenter.actions.count, actionCount)
     }
 
     private func makeActiveMediator() -> (CommandLineMediator, CommandLinePresenterSpy) {
@@ -302,6 +325,18 @@ final class CommandLineMediatorTests: XCTestCase {
 
     private func text(_ chunks: [(Int, String)]) -> UIAttributedText {
         UIAttributedText(chunks: chunks.map { .init(attrID: $0.0, text: $0.1) })
+    }
+}
+
+private final class CommandLinePresentationSource: CommandLinePresentationActivating {
+    let mediator: CommandLineMediator
+
+    init(mediator: CommandLineMediator) {
+        self.mediator = mediator
+    }
+
+    func setCommandLinePresentationActive(_ active: Bool) {
+        mediator.setActive(active)
     }
 }
 

@@ -167,11 +167,7 @@ private struct CommandLineState {
             levels[level]?.specialCharacter = SpecialCharacter(character: character, shift: shift)
 
         case let .cmdlineHide(level):
-            if let level = level {
-                levels.removeValue(forKey: level)
-            } else if let activeLevel = levels.keys.max() {
-                levels.removeValue(forKey: activeLevel)
-            }
+            levels.removeValue(forKey: level)
 
         case let .cmdlineBlockShow(lines):
             blockLines = lines

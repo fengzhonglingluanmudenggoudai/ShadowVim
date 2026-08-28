@@ -50,7 +50,10 @@ final class UIEventTests: XCTestCase {
             decode("cmdline_special_char", [.string("^"), .bool(true), .int(2)]),
             [.cmdlineSpecialCharacter(character: "^", shift: true, level: 2)]
         )
-        XCTAssertEqual(decode("cmdline_hide", []), [.cmdlineHide(level: nil)])
+        XCTAssertEqual(
+            decode("cmdline_hide", [.int(2)]),
+            [.cmdlineHide(level: 2)]
+        )
         XCTAssertEqual(
             decode("cmdline_hide", [.int(2), .bool(true)]),
             [.cmdlineHide(level: 2)]
@@ -133,6 +136,8 @@ final class UIEventTests: XCTestCase {
         XCTAssertEqual(UIEvent.decode(payload: []), [])
         XCTAssertEqual(UIEvent.decode(payload: [.int(1), .array([])]), [])
         XCTAssertEqual(decode("unknown_event", []), [])
+        XCTAssertEqual(decode("cmdline_hide", []), [])
+        XCTAssertEqual(decode("cmdline_hide", [.int(1), .string("true")]), [])
         XCTAssertEqual(decode("cmdline_special_char", [.string("^"), .string("true"), .int(1)]), [])
         XCTAssertEqual(
             decode("cmdline_block_show", [.array([text((1, "valid")), .array([.string("bad")])])]),

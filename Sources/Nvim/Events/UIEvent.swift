@@ -81,9 +81,8 @@ public enum UIEvent: Equatable {
     /// Temporarily display a special character at the command-line cursor.
     case cmdlineSpecialCharacter(character: String, shift: Bool, level: Int)
 
-    /// Hide a command line. Neovim versions before 0.11 omit `level` and hide
-    /// the most deeply nested command line.
-    case cmdlineHide(level: Int?)
+    /// Hide the command line at a recursive `level`.
+    case cmdlineHide(level: Int)
 
     /// Show multiple lines of context above the active command line.
     case cmdlineBlockShow(lines: [UIAttributedText])
@@ -115,7 +114,7 @@ public enum UIEvent: Equatable {
     /// Payloads are independent so one malformed or unknown event cannot
     /// discard valid siblings from the same redraw batch.
     static func decodeRedraw(_ payloads: [Value]) -> [UIEvent] {
-        payloads.flatMap { payload in
+        payloads.flatMap { payload -> [UIEvent] in
             guard let payload = payload.arrayValue else {
                 return []
             }
@@ -234,17 +233,13 @@ public enum UIEvent: Equatable {
             return .cmdlineSpecialCharacter(character: character, shift: shift, level: level)
 
         case "cmdline_hide":
-            guard params.count <= 2 else {
-                return nil
-            }
-            if params.isEmpty {
-                return .cmdlineHide(level: nil)
-            }
-            guard let level = params[0].intValue else {
-                return nil
-            }
-            // Neovim 0.11 added a trailing `abort` flag.
-            if params.count == 2, params[1].boolValue == nil {
+            // Neovim 0.11 added a trailing `abort` flag. A level is required
+            // by every supported protocol version.
+            guard
+                params.count == 1 || params.count == 2,
+                let level = params[0].intValue,
+                params.count == 1 || params[1].boolValue != nil
+            else {
                 return nil
             }
             return .cmdlineHide(level: level)
