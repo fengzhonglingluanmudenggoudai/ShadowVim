@@ -77,6 +77,29 @@ private extension AXUIElement {
     }
 }
 
+protocol BufferSynchronizationRequesting: AnyObject {
+    func synchronize(source: BufferHost)
+}
+
+extension BufferMediator: BufferSynchronizationRequesting {}
+
+/// Routes a manual request exclusively to the currently focused buffer.
+final class FocusedBufferSynchronizationCoordinator {
+    private weak var focusedBuffer: BufferSynchronizationRequesting?
+
+    func focus(_ buffer: BufferSynchronizationRequesting) {
+        focusedBuffer = buffer
+    }
+
+    func unfocus() {
+        focusedBuffer = nil
+    }
+
+    func synchronize(source: BufferHost) {
+        focusedBuffer?.synchronize(source: source)
+    }
+}
+
 public final class AppMediator {
     public typealias Factory = (_ app: NSRunningApplication) -> AppMediator
 
@@ -89,6 +112,7 @@ public final class AppMediator {
     private let logger: Logger?
     private let bufferMediatorFactory: BufferMediator.Factory
     private let commandLineMediator: CommandLineMediator
+    private let focusedBufferSynchronizationCoordinator = FocusedBufferSynchronizationCoordinator()
 
     private var state: AppState = .stopped
     private var bufferMediators: [BufferName: BufferMediator] = [:]
@@ -153,12 +177,16 @@ public final class AppMediator {
     private func on(_ event: AppState.Event) {
         precondition(Thread.isMainThread)
         state.on(event, logger: logger)
+
+        if case let .focused(buffer) = state {
+            focusedBufferSynchronizationCoordinator.focus(buffer)
+        } else {
+            focusedBufferSynchronizationCoordinator.unfocus()
+        }
     }
 
     private func synchronizeFocusedBuffer(source: BufferHost) {
-        if case let .focused(buffer) = state {
-            buffer.synchronize(source: source)
-        }
+        focusedBufferSynchronizationCoordinator.synchronize(source: source)
     }
 
     // MARK: - Input handling

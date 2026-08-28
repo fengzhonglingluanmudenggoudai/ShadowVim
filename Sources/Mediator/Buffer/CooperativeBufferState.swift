@@ -42,6 +42,11 @@ struct CooperativeBufferState: BufferState {
     /// Indicates which buffer is the current source of truth for the content.
     private(set) var token: EditionToken
 
+    /// Source whose ownership is retained while a full synchronization is in
+    /// flight. Events from the target still update observed state, but cannot
+    /// be forwarded back to the source.
+    private(set) var synchronizationSource: BufferHost?
+
     /// Indicates whether the left mouse button is pressed.
     private(set) var isLeftMouseButtonDown: Bool
 
@@ -62,6 +67,7 @@ struct CooperativeBufferState: BufferState {
         isInputLocked: Bool = false,
         lastChanged: BufferHost = .ui,
         token: EditionToken = .free,
+        synchronizationSource: BufferHost? = nil,
         isLeftMouseButtonDown: Bool = false,
         isSelecting: Bool = false
     ) {
@@ -71,6 +77,7 @@ struct CooperativeBufferState: BufferState {
         self.isInputLocked = isInputLocked
         self.lastChanged = lastChanged
         self.token = token
+        self.synchronizationSource = token == .synchronizing ? synchronizationSource : nil
         self.isLeftMouseButtonDown = isLeftMouseButtonDown
         self.isSelecting = isSelecting
     }
@@ -153,9 +160,13 @@ struct CooperativeBufferState: BufferState {
             }
 
         case .didIdleTimeout:
-            /// Called after the buffers didn't change for a while. We will
-            /// make sure they are synchronized, using the last changed buffer
-            /// as the source of truth.
+            // Called after the buffers didn't change for a while. We will
+            // make sure they are synchronized, using the last changed buffer
+            // as the source of truth. A stale idle timeout must not interrupt
+            // a transfer which already owns the token.
+            guard token == .free else {
+                break
+            }
             synchronize(source: lastChanged)
 
         case let .didRequestRefresh(source: source):
@@ -212,18 +223,22 @@ struct CooperativeBufferState: BufferState {
             }
 
             if hadPendingMode {
-                needsUpdateUISelections = true
+                let canSynchronizeSelection = requestEdition(of: .selection, from: .nvim)
+                if canSynchronizeSelection {
+                    needsUpdateUISelections = true
+                }
 
                 switch nvim.mode {
                 case .insert, .replace:
                     setInput(
                         (sendInputToNvimWhenInsertFromOperatorPending && oldMode == .operatorPending)
                             ? .nvim
-                            : .ui
+                            : .ui,
+                        synchronizeSelection: canSynchronizeSelection
                     )
 
                 default:
-                    setInput(.nvim)
+                    setInput(.nvim, synchronizeSelection: canSynchronizeSelection)
                 }
             }
 
@@ -375,6 +390,8 @@ struct CooperativeBufferState: BufferState {
                 case .free, .acquired(owner: host):
                     setToken(.acquired(owner: host))
                     return true
+                case .synchronizing:
+                    return synchronizationSource == host
                 default:
                     return false
                 }
@@ -382,8 +399,10 @@ struct CooperativeBufferState: BufferState {
 
             if components.contains(.selection) {
                 switch token {
-                case .free, .synchronizing, .acquired(owner: host):
+                case .free, .acquired(owner: host):
                     return true
+                case .synchronizing:
+                    return synchronizationSource == host
                 default:
                     return input == host
                 }
@@ -393,6 +412,12 @@ struct CooperativeBufferState: BufferState {
         }
 
         func linesDidChange(for host: BufferHost) {
+            // A target-side change while synchronizing is the acknowledgement
+            // of our update, not a new source of truth.
+            if token == .synchronizing, synchronizationSource != host {
+                return
+            }
+
             // The idle timeout is used to make sure buffers are synchronized
             // when idle for a while.
             lastChanged = host
@@ -401,9 +426,8 @@ struct CooperativeBufferState: BufferState {
 
         /// Force-synchronizes the whole buffer using the given `source` of truth.
         func synchronize(source: BufferHost) {
-            setToken(.free)
-
             guard !areLinesSynchronized else {
+                setToken(.free)
                 return
             }
 
@@ -413,6 +437,8 @@ struct CooperativeBufferState: BufferState {
             case .ui:
                 nvimSynchronize()
             }
+
+            setToken(.synchronizing, source: source)
         }
 
         func nvimSynchronize() {
@@ -485,7 +511,7 @@ struct CooperativeBufferState: BufferState {
             perform(.uiUpdateSelections(selections))
         }
 
-        func setInput(_ host: BufferHost) {
+        func setInput(_ host: BufferHost, synchronizeSelection: Bool = true) {
             guard !isInputLocked, input != host else {
                 return
             }
@@ -494,8 +520,16 @@ struct CooperativeBufferState: BufferState {
 
             // When changing the input, we force-set the edition token to the
             // new input host. Without this, we can loose changes from the new
-            // input when typing quickly.
-            setToken(.acquired(owner: host))
+            // input when typing quickly. A target acknowledgement can update
+            // the observed mode and input without taking ownership or changing
+            // the source UI selection.
+            guard synchronizeSelection else {
+                return
+            }
+
+            if token != .synchronizing {
+                setToken(.acquired(owner: host))
+            }
 
             switch host {
             case .nvim:
@@ -505,10 +539,12 @@ struct CooperativeBufferState: BufferState {
             }
         }
 
-        func setToken(_ token: EditionToken) {
+        func setToken(_ token: EditionToken, source: BufferHost? = nil) {
             self.token = token
+            synchronizationSource = token == .synchronizing ? source : nil
 
-            // Request a token timeout if the token is acquired.
+            // Request a token timeout if the token is acquired or a full
+            // synchronization is waiting for its target acknowledgement.
             if
                 token != .free,
                 !actions.contains(.startTokenTimeout)
@@ -540,7 +576,13 @@ private extension BufferAction {
 
 extension CooperativeBufferState: LogPayloadConvertible {
     func logPayload() -> [LogKey: LogValueConvertible] {
-        ["@input": input, "@token": token, "nvim": nvim, "ui": ui]
+        [
+            "@input": input,
+            "@token": token,
+            "@synchronizationSource": synchronizationSource,
+            "nvim": nvim,
+            "ui": ui,
+        ]
     }
 }
 

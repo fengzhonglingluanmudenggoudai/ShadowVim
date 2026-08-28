@@ -27,6 +27,33 @@ protocol BufferMediatorDelegate: AnyObject {
     func bufferMediator(_ mediator: BufferMediator, didFailWithError error: Error)
 }
 
+/// Enqueues manual synchronization requests on the buffer event loop.
+///
+/// Keeping the source in the event is important: `.nvim` means Nvim is copied
+/// to the UI, while `.ui` means the UI is copied to Nvim.
+final class BufferSynchronizationEventForwarder {
+    typealias Dispatch = (@escaping () -> Void) -> Void
+
+    private let dispatch: Dispatch
+    private let receive: (BufferEvent) -> Void
+
+    init(
+        dispatch: @escaping Dispatch = { action in
+            DispatchQueue.main.async(execute: action)
+        },
+        receive: @escaping (BufferEvent) -> Void
+    ) {
+        self.dispatch = dispatch
+        self.receive = receive
+    }
+
+    func synchronize(source: BufferHost) {
+        dispatch { [receive] in
+            receive(.didRequestRefresh(source: source))
+        }
+    }
+}
+
 public final class BufferMediator {
     typealias Factory = ((
         nvimBuffer: NvimBuffer,
@@ -43,6 +70,10 @@ public final class BufferMediator {
     private var timeoutTimers: [AnyHashable: Timer] = [:]
     private var subscriptions: Set<AnyCancellable> = []
     private var uiSubscriptions: Set<AnyCancellable> = []
+
+    private lazy var synchronizationEventForwarder = BufferSynchronizationEventForwarder { [weak self] event in
+        _ = self?.on(event)
+    }
 
     private(set) var uiElement: AXUIElement? {
         didSet {
@@ -103,9 +134,7 @@ public final class BufferMediator {
     }
 
     func synchronize(source: BufferHost) {
-        DispatchQueue.main.async {
-            self.on(.didRequestRefresh(source: .nvim))
-        }
+        synchronizationEventForwarder.synchronize(source: source)
     }
 
     func setInput(host: BufferHost) {
