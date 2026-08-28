@@ -93,6 +93,12 @@ extension NvimCursor: LogPayloadConvertible {
     }
 }
 
+typealias NvimUserCommandRegistrar = (
+    _ command: String,
+    _ args: ExCommands.ArgsCardinality,
+    _ action: @escaping Nvim.RequestHandler
+) -> Async<Void, NvimError>
+
 /// Manages the Nvim instance and offers a high-level API to manipulate it.
 final class NvimController {
     weak var delegate: NvimControllerDelegate?
@@ -103,19 +109,24 @@ final class NvimController {
     private var subscriptions: Set<AnyCancellable> = []
     private let openTUI: () -> Void
     private let resetShadowVim: () -> Void
+    private let registerUserCommand: NvimUserCommandRegistrar
 
     init(
         nvim: Nvim,
         buffers: NvimBuffers,
         logger: Logger?,
         openTUI: @escaping () -> Void,
-        resetShadowVim: @escaping () -> Void
+        resetShadowVim: @escaping () -> Void,
+        registerUserCommand: NvimUserCommandRegistrar? = nil
     ) {
         self.nvim = nvim
         self.buffers = buffers
         self.logger = logger
         self.openTUI = openTUI
         self.resetShadowVim = resetShadowVim
+        self.registerUserCommand = registerUserCommand ?? { command, args, action in
+            nvim.add(command: command, args: args, action: action)
+        }
 
         nvim.delegate = self
     }
@@ -140,15 +151,15 @@ final class NvimController {
         subscriptions.removeAll()
     }
 
-    private func setupUserCommands() -> Async<Void, NvimError> {
+    func setupUserCommands() -> Async<Void, NvimError> {
         withAsyncGroup { group in
-            nvim.add(command: "SVOpenTUI") { [weak self] _ in
+            addUserCommand("SVOpenTUI") { [weak self] _ in
                 self?.openTUI()
                 return .nil
             }
             .add(to: group)
 
-            nvim.add(command: "SVSetInputUI") { [weak self] _ in
+            addUserCommand("SVSetInputUI") { [weak self] _ in
                 if let self {
                     self.delegate?.nvimController(self, setInput: .ui)
                 }
@@ -156,7 +167,7 @@ final class NvimController {
             }
             .add(to: group)
 
-            nvim.add(command: "SVSetInputNvim") { [weak self] _ in
+            addUserCommand("SVSetInputNvim") { [weak self] _ in
                 if let self {
                     self.delegate?.nvimController(self, setInput: .nvim)
                 }
@@ -164,7 +175,7 @@ final class NvimController {
             }
             .add(to: group)
 
-            nvim.add(command: "SVSynchronizeUI") { [weak self] _ in
+            addUserCommand("SVSynchronizeUI") { [weak self] _ in
                 if let self {
                     self.delegate?.nvimController(self, synchronizeFocusedBufferUsing: .nvim)
                 }
@@ -172,7 +183,7 @@ final class NvimController {
             }
             .add(to: group)
 
-            nvim.add(command: "SVSynchronizeNvim") { [weak self] _ in
+            addUserCommand("SVSynchronizeNvim") { [weak self] _ in
                 if let self {
                     self.delegate?.nvimController(self, synchronizeFocusedBufferUsing: .ui)
                 }
@@ -180,7 +191,7 @@ final class NvimController {
             }
             .add(to: group)
 
-            nvim.add(command: "SVPress", args: .one) { [weak self] params in
+            addUserCommand("SVPress", args: .one) { [weak self] params in
                 guard
                     let self,
                     let delegate = self.delegate,
@@ -193,13 +204,13 @@ final class NvimController {
             }
             .add(to: group)
 
-            nvim.add(command: "SVReset") { [weak self] _ in
+            addUserCommand("SVReset") { [weak self] _ in
                 self?.resetShadowVim()
                 return .nil
             }
             .add(to: group)
 
-            nvim.add(command: "SVEnableKeysPassthrough") { [weak self] _ in
+            addUserCommand("SVEnableKeysPassthrough") { [weak self] _ in
                 if let self = self {
                     let error = NvimControllerError.deprecatedCommand(name: "SVEnableKeysPassthrough", replacement: "Use 'SVSetInputUI' in your Neovim configuration instead.")
                     self.delegate?.nvimController(self, didFailWithError: error)
@@ -208,7 +219,7 @@ final class NvimController {
             }
             .add(to: group)
 
-            nvim.add(command: "SVPressKeys", args: .one) { [weak self] _ in
+            addUserCommand("SVPressKeys", args: .one) { [weak self] _ in
                 if let self = self {
                     let error = NvimControllerError.deprecatedCommand(name: "SVPressKeys", replacement: "Use 'SVPress' in your Neovim configuration instead.")
                     self.delegate?.nvimController(self, didFailWithError: error)
@@ -217,6 +228,14 @@ final class NvimController {
             }
             .add(to: group)
         }
+    }
+
+    private func addUserCommand(
+        _ command: String,
+        args: ExCommands.ArgsCardinality = .none,
+        action: @escaping Nvim.RequestHandler
+    ) -> Async<Void, NvimError> {
+        registerUserCommand(command, args, action)
     }
 
     private func attachUI() -> Async<Void, NvimError> {
