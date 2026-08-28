@@ -410,6 +410,9 @@ public enum APIError: Error {
 
     init(from error: RPCError) {
         switch error {
+        case .sessionClosed:
+            self = .rpcSessionClosed
+
         case let .responseError(content):
             guard
                 let array = content.arrayValue,

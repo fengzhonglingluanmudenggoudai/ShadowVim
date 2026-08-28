@@ -83,6 +83,7 @@ final class RPCSession {
         self.logger = logger
         _send = send
         _receive = receive
+        sendQueue.setSpecific(key: sendQueueKey, value: true)
     }
 
     convenience init(
@@ -102,69 +103,96 @@ final class RPCSession {
     }
 
     func close() {
-        guard !isClosed else {
-            return
+        let task: Task<Void, Never>? = syncOnSendQueue {
+            guard !isClosed else {
+                return nil
+            }
+
+            $isClosed.write {
+                $0 = true
+            }
+
+            let pendingRequests = Array(requests.values)
+            requests.removeAll()
+            pendingRequests.forEach { $0(.failure(.sessionClosed)) }
+
+            return receiveTask
         }
-        receiveTask?.cancel()
-        $isClosed.write {
-            $0 = true
-        }
+
+        task?.cancel()
     }
 
     // MARK: - Receive
 
     func start(delegate: RPCSessionDelegate? = nil) {
-        precondition(receiveTask == nil)
+        syncOnSendQueue {
+            precondition(receiveTask == nil)
+            guard !isClosed else {
+                return
+            }
 
-        self.delegate = delegate
+            self.delegate = delegate
+            receiveTask = Task.detached(priority: .high) { [unowned self] in
+                var data = receive()
 
-        receiveTask = Task.detached(priority: .high) { [unowned self] in
-            var data = receive()
-            while data.count > 0, !Task.isCancelled {
-                do {
-                    let (message, remainder) = try MessagePack.unpack(data)
+                while !Task.isCancelled {
+                    guard !data.isEmpty else {
+                        close()
+                        return
+                    }
 
-                    Value.from(message)
-                        .flatMap { receive(message: $0) }
-                        .onError {
-                            logger?.e($0)
-                            delegate?.session(self, didFailWithError: $0)
+                    do {
+                        let (message, remainder) = try MessagePack.unpack(data)
+
+                        Value.from(message)
+                            .flatMap { receive(message: $0) }
+                            .onError {
+                                logger?.e($0)
+                                delegate?.session(self, didFailWithError: $0)
+                            }
+
+                        data = remainder
+
+                    } catch MessagePackError.insufficientData {
+                        let additionalData = receive()
+                        guard !additionalData.isEmpty else {
+                            close()
+                            return
                         }
+                        data += additionalData
+                    } catch {
+                        logger?.e(error, "Failed to unpack MessagePack payload", ["data": data.base64EncodedString()])
+                        data = receive()
+                    }
 
-                    data = remainder
-
-                } catch MessagePackError.insufficientData {
-                    data += receive()
-                } catch {
-                    logger?.e(error, "Failed to unpack MessagePack payload", ["data": data.base64EncodedString()])
-                    data = receive()
-                }
-
-                if data.isEmpty {
-                    data = receive()
+                    if data.isEmpty {
+                        data = receive()
+                    }
                 }
             }
         }
     }
 
     func respond(to requestID: RPCMessageID, with result: Result<Value, Error>) -> Result<Void, RPCError> {
-        guard !isClosed else {
-            return .failure(.sessionClosed)
-        }
+        syncOnSendQueue {
+            guard !isClosed else {
+                return .failure(.sessionClosed)
+            }
 
-        let response = MessagePackValue([
-            RPCType.response.value, // message type
-            .uint(requestID), // request ID
-            result.error.map { .string($0.localizedDescription) } ?? .nil, // error
-            result.value?.messagePackValue ?? .nil, // result
-        ])
-        let data = MessagePack.pack(response)
+            let response = MessagePackValue([
+                RPCType.response.value, // message type
+                .uint(requestID), // request ID
+                result.error.map { .string($0.localizedDescription) } ?? .nil, // error
+                result.value?.messagePackValue ?? .nil, // result
+            ])
+            let data = MessagePack.pack(response)
 
-        do {
-            try send(data)
-            return .success(())
-        } catch {
-            return .failure(.ioFailure(error))
+            do {
+                try _send(data)
+                return .success(())
+            } catch {
+                return .failure(.ioFailure(error))
+            }
         }
     }
 
@@ -249,6 +277,7 @@ final class RPCSession {
     // MARK: - Send
 
     private let sendQueue = DispatchQueue(label: "menu.mickael.RPCSession", qos: .userInitiated)
+    private let sendQueueKey = DispatchSpecificKey<Bool>()
     private var nextMessageId: RPCMessageID = 0
     private var requests: [RPCMessageID: RequestCompletion] = [:]
 
@@ -264,6 +293,7 @@ final class RPCSession {
             .setFailureType(to: RPCError.self)
             .asyncMap(on: sendQueue) { [self] _, completion in
                 guard !isClosed else {
+                    callbacks.onSent()
                     completion(.failure(.sessionClosed))
                     return
                 }
@@ -286,9 +316,12 @@ final class RPCSession {
                     .params: request.params.map(\.nvimValue),
                 ])
                 do {
-                    try send(data)
+                    try _send(data)
                 } catch {
-                    endRequest(id: id, with: .failure(.ioFailure(error)))
+                    let requestCompletion = requests.removeValue(forKey: id)
+                    callbacks.onSent()
+                    requestCompletion?(.failure(.ioFailure(error)))
+                    return
                 }
 
                 callbacks.onSent()
@@ -298,6 +331,10 @@ final class RPCSession {
     func endRequest(id: RPCMessageID, with result: Result<Value, RPCError>) {
         sendQueue.async { [self] in
             guard let completion = requests.removeValue(forKey: id) else {
+                guard !isClosed else {
+                    return
+                }
+
                 let error = RPCError.unknownRequestId(id)
                 logger?.e(error)
                 delegate?.session(self, didFailWithError: error)
@@ -307,11 +344,11 @@ final class RPCSession {
         }
     }
 
-    private func send(_ data: Data) throws {
-        guard !isClosed else {
-            return
+    private func syncOnSendQueue<T>(_ work: () throws -> T) rethrows -> T {
+        if DispatchQueue.getSpecific(key: sendQueueKey) != nil {
+            return try work()
         }
-        return try _send(data)
+        return try sendQueue.sync(execute: work)
     }
 }
 

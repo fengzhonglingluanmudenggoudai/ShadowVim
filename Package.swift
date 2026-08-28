@@ -56,7 +56,9 @@ let package = Package(
             name: "NvimTests",
             dependencies: [
                 "Nvim",
+                "Toolkit",
                 .product(name: "Difference", package: "Difference"),
+                .product(name: "MessagePack", package: "MessagePack.swift"),
             ]
         ),
         .target(
