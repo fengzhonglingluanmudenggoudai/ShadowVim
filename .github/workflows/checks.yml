@@ -33,6 +33,11 @@ jobs:
         run: sudo xcode-select -s /Applications/Xcode_15.4.app
       - name: Show toolchain
         run: xcodebuild -version && swift --version
+      - name: Pin historical Sauce release
+        run: >-
+          sed -i ''
+          's#from: "2.3.0"#exact: "2.3.0"#'
+          Package.swift
       - name: Run focused RPC tests
         run: >-
           xcodebuild test
@@ -50,5 +55,10 @@ jobs:
         run: sudo xcode-select -s /Applications/Xcode_15.4.app
       - name: Show toolchain
         run: xcodebuild -version && swift --version
+      - name: Pin historical Sauce release
+        run: >-
+          sed -i ''
+          's#from: "2.3.0"#exact: "2.3.0"#'
+          Package.swift
       - name: Run package tests
         run: xcodebuild test -scheme "ShadowVim-Package" -destination "platform=macOS"
