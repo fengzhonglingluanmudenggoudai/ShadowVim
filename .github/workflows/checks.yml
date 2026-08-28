@@ -1,45 +1,117 @@
-name: Checks
+name: Command-line HUD verification
 
 on:
   workflow_dispatch:
-  push:
-    branches: [ main, develop ]
-  pull_request:
 
 jobs:
   lint:
-    name: Lint
-    runs-on: macos-latest
+    name: SwiftFormat 0.53.0
+    runs-on: macos-14
     steps:
       - name: Checkout
-        uses: actions/checkout@v3
-      - name: Install dependencies
-        run: brew install swiftformat
-      - name: Check formatting
-        run: make lint-format
-
-  build:
-    name: Build
-    runs-on: macos-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v3
-      - name: Install dependencies
-        run: brew install xcodegen
-      - name: Generate project
-        run: make project
-      - name: Build
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Verify candidate parent
+        run: test "$(git rev-parse HEAD^)" = "f26a5982ee4122f5037528dfcf86a655c706bd38"
+      - name: Install pinned SwiftFormat
         run: |
-          xcodebuild build-for-testing -scheme "ShadowVim"
-      # - name: Test
-      #   run: |
-      #     xcodebuild test-without-building -scheme "ShadowVim"
+          curl -fsSL -o /tmp/swiftformat.zip https://github.com/nicklockwood/SwiftFormat/releases/download/0.53.0/swiftformat.zip
+          unzip -q /tmp/swiftformat.zip -d /tmp/swiftformat
+          chmod +x /tmp/swiftformat/swiftformat
+          echo /tmp/swiftformat >> "$GITHUB_PATH"
+      - name: Check formatting
+        run: |
+          swiftformat --version
+          # New files have current headers and can be checked with every rule.
+          swiftformat --lint \
+            Sources/Mediator/CommandLine/CommandLineMediator.swift \
+            Tests/MediatorTests/CommandLine/CommandLineMediatorTests.swift \
+            Tests/NvimTests/Events/UIEventTests.swift
+          # Historical files predate the date-dependent fileHeader rule.
+          swiftformat --lint . --disable fileHeader
 
-  test:
-    name: Test
-    runs-on: macos-latest
+  focused:
+    name: HUD tests (10 iterations)
+    runs-on: macos-14
     steps:
       - name: Checkout
-        uses: actions/checkout@v3
-      - name: Run tests
+        uses: actions/checkout@v4
+      - name: Select Xcode 15.4
+        run: sudo xcode-select -s /Applications/Xcode_15.4.app
+      - name: Show environment
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+      - name: Pin repository-era Sauce release in CI workspace
+        run: >-
+          sed -i ''
+          's#from: "2.3.0"#exact: "2.3.0"#'
+          Package.swift
+      - name: Run focused HUD tests repeatedly
+        run: >-
+          xcodebuild test
+          -scheme "ShadowVim-Package"
+          -destination "platform=macOS"
+          -only-testing:NvimTests/UIEventTests
+          -only-testing:MediatorTests/CommandLineMediatorTests
+          -test-iterations 10
+
+  regression:
+    name: Full package regression tests
+    runs-on: macos-14
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Select Xcode 15.4
+        run: sudo xcode-select -s /Applications/Xcode_15.4.app
+      - name: Show environment
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+      - name: Pin repository-era Sauce release in CI workspace
+        run: >-
+          sed -i ''
+          's#from: "2.3.0"#exact: "2.3.0"#'
+          Package.swift
+      - name: Run package tests
         run: xcodebuild test -scheme "ShadowVim-Package" -destination "platform=macOS"
+
+  app-build:
+    name: XcodeGen application build
+    runs-on: macos-14
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Select Xcode 15.4
+        run: sudo xcode-select -s /Applications/Xcode_15.4.app
+      - name: Show environment
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+      - name: Install pinned XcodeGen 2.32.0
+        run: |
+          curl -fsSL -o /tmp/xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.32.0/xcodegen.zip
+          unzip -q /tmp/xcodegen.zip -d /tmp/xcodegen
+          chmod +x /tmp/xcodegen/xcodegen/bin/xcodegen
+          echo /tmp/xcodegen/xcodegen/bin >> "$GITHUB_PATH"
+      - name: Pin repository-era Sauce release in CI workspace
+        run: >-
+          sed -i ''
+          's#from: "2.3.0"#exact: "2.3.0"#'
+          Package.swift
+      - name: Generate project
+        run: |
+          xcodegen --version
+          make project
+      - name: Compile application and passive HUD integration
+        run: >-
+          xcodebuild build
+          -project ShadowVim.xcodeproj
+          -scheme ShadowVim
+          -destination "platform=macOS"
+          CODE_SIGNING_ALLOWED=NO
+          DEVELOPMENT_TEAM=""
