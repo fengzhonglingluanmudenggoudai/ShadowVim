@@ -88,6 +88,7 @@ public final class AppMediator {
     private let eventSource: EventSource
     private let logger: Logger?
     private let bufferMediatorFactory: BufferMediator.Factory
+    private let commandLineMediator: CommandLineMediator
 
     private var state: AppState = .stopped
     private var bufferMediators: [BufferName: BufferMediator] = [:]
@@ -98,6 +99,7 @@ public final class AppMediator {
         nvimController: NvimController,
         eventSource: EventSource,
         logger: Logger?,
+        commandLinePresenter: CommandLinePresenting,
         bufferMediatorFactory: @escaping BufferMediator.Factory
     ) {
         precondition(app.isFinishedLaunching)
@@ -108,6 +110,7 @@ public final class AppMediator {
         self.eventSource = eventSource
         self.logger = logger
         self.bufferMediatorFactory = bufferMediatorFactory
+        commandLineMediator = CommandLineMediator(presenter: commandLinePresenter)
 
         nvimController.delegate = self
     }
@@ -135,9 +138,16 @@ public final class AppMediator {
     }
 
     public func stop() {
+        commandLineMediator.stop()
         nvimController.stop()
         subscriptions.removeAll()
+        on(.didStop)
         delegate?.appMediatorDidStop(self)
+    }
+
+    /// Gates command-line presentation to the active supported application.
+    func setCommandLinePresentationActive(_ active: Bool) {
+        commandLineMediator.setActive(active)
     }
 
     private func on(_ event: AppState.Event) {
@@ -340,13 +350,12 @@ extension AppMediator: BufferMediatorDelegate {
 
 extension AppMediator: NvimControllerDelegate {
     func nvimController(_ nvimController: NvimController, didReceiveUIEvent event: UIEvent) {
-        switch event {
-        case .flush:
+        commandLineMediator.receive(event)
+
+        if case .flush = event {
             for (_, buffer) in bufferMediators {
                 buffer.nvimDidFlush()
             }
-        default:
-            print(event)
         }
     }
 

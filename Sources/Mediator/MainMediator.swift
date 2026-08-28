@@ -34,6 +34,7 @@ public final class MainMediator {
     private let logger: Logger?
     private let appMediatorFactory: AppMediator.Factory
     private var apps: [pid_t: AppMediator] = [:]
+    private weak var activeAppMediator: AppMediator?
     private var subscriptions: Set<AnyCancellable> = []
 
     private lazy var appDelegates: [BundleID: AppMediatorDelegate] = [
@@ -54,14 +55,14 @@ public final class MainMediator {
         precondition(Thread.isMainThread)
 
         if let app = NSWorkspace.shared.frontmostApplication, app.isFinishedLaunching {
-            _ = mediator(of: app)
+            didActivateApp(app)
         }
 
         NSWorkspace.shared
             .didLaunchApplicationPublisher
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in
-                self?.didActivateApp($0)
+                _ = self?.mediator(of: $0)
             }
             .store(in: &subscriptions)
 
@@ -85,6 +86,9 @@ public final class MainMediator {
     public func stop() {
         precondition(Thread.isMainThread)
 
+        activeAppMediator?.setCommandLinePresentationActive(false)
+        activeAppMediator = nil
+
         for (_, app) in apps {
             app.stop()
         }
@@ -94,17 +98,30 @@ public final class MainMediator {
     }
 
     public func handle(_ event: InputEvent) -> Bool {
-        guard
-            let app = NSWorkspace.shared.frontmostApplication,
-            let mediator = mediator(of: app)
-        else {
+        guard let app = NSWorkspace.shared.frontmostApplication else {
+            activeAppMediator?.setCommandLinePresentationActive(false)
+            activeAppMediator = nil
             return false
         }
-        return mediator.handle(event)
+
+        // Keep presentation gating correct even if the global event tap sees
+        // the first input before NSWorkspace publishes the activation change.
+        didActivateApp(app)
+        return activeAppMediator?.handle(event) ?? false
     }
 
     private func didActivateApp(_ app: NSRunningApplication) {
-        _ = mediator(of: app)
+        let nextMediator = mediator(of: app)
+        guard activeAppMediator !== nextMediator else {
+            return
+        }
+
+        // Always clear the previous application's HUD before selecting the
+        // next source. Unsupported applications produce `nil` here, which
+        // also guarantees that no ShadowVim command line remains visible.
+        activeAppMediator?.setCommandLinePresentationActive(false)
+        activeAppMediator = nextMediator
+        nextMediator?.setCommandLinePresentationActive(true)
     }
 
     private func mediator(of app: NSRunningApplication) -> AppMediator? {
@@ -136,6 +153,10 @@ public final class MainMediator {
         precondition(Thread.isMainThread)
         guard let mediator = apps.removeValue(forKey: app.processIdentifier) else {
             return
+        }
+        if activeAppMediator === mediator {
+            mediator.setCommandLinePresentationActive(false)
+            activeAppMediator = nil
         }
         mediator.stop()
     }

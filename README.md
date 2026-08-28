@@ -95,6 +95,12 @@ Take a look at the [Tips and tricks](#tips-and-tricks) section for a collection 
 
 ## Usage
 
+### Neovim command-line HUD
+
+When Xcode is active, Neovim command lines such as `:`, `/`, `?`, and prompts are shown in a floating native HUD near the bottom of the screen. The HUD is display-only: keep typing in Xcode as usual. It also shows nested prompts and command-line block context when Neovim provides them.
+
+The HUD never takes keyboard focus and is hidden automatically when you leave Xcode, close its mediated process, or reset ShadowVim.
+
 ### Menu bar icon
 
 ShadowVim adds a new menu bar icon (🅽) with a couple of useful features which can also be triggered with global hotkeys:

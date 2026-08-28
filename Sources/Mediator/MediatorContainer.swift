@@ -28,17 +28,20 @@ public final class MediatorContainer {
     private let openTUI: () -> Void
     private let resetShadowVim: () -> Void
     private let nvimContainer: NvimContainer
+    private let commandLinePresenter: CommandLinePresenting
 
     public init(
         keyResolver: CGKeyResolver,
         logger: Logger?,
         openTUI: @escaping () -> Void,
-        resetShadowVim: @escaping () -> Void
+        resetShadowVim: @escaping () -> Void,
+        commandLinePresenter: CommandLinePresenting
     ) {
         self.keyResolver = keyResolver
         self.logger = logger?.domain("mediator")
         self.openTUI = openTUI
         self.resetShadowVim = resetShadowVim
+        self.commandLinePresenter = commandLinePresenter
 
         nvimContainer = NvimContainer(logger: logger)
 
@@ -65,6 +68,7 @@ public final class MediatorContainer {
             nvimController: nvimController,
             eventSource: EventSource(keyResolver: keyResolver),
             logger: logger?.domain("app"),
+            commandLinePresenter: commandLinePresenter,
             bufferMediatorFactory: { buffer, element in
                 BufferMediator(
                     nvimController: nvimController,

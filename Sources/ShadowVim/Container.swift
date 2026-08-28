@@ -26,6 +26,7 @@ final class Container {
     let logger: Logger?
     private(set) var shadowVim: ShadowVim!
     private var mediator: MediatorContainer!
+    private let commandLineController: CmdlineController
 
     init() {
         let logger = ReferenceLogger(logger:
@@ -53,12 +54,14 @@ final class Container {
         preferences = UserDefaultsPreferences(defaults: .standard)
 
         let keyResolver = SauceCGKeyResolver()
+        commandLineController = CmdlineController()
 
         mediator = MediatorContainer(
             keyResolver: keyResolver,
             logger: logger,
             openTUI: { [unowned self] in openTUI() },
-            resetShadowVim: { [unowned self] in resetShadowVim() }
+            resetShadowVim: { [unowned self] in resetShadowVim() },
+            commandLinePresenter: commandLineController
         )
 
         shadowVim = ShadowVim(
