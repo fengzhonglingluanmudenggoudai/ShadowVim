@@ -19,6 +19,8 @@ jobs:
       - name: Check formatting
         run: |
           swiftformat --version
+          # Validate the new file, including its current header.
+          swiftformat --lint Tests/NvimTests/RPC/RPCSessionTests.swift
           # The repository's date-dependent header rule rejects every pre-2026
           # file today, so validate all other repository formatting rules.
           swiftformat --lint . --disable fileHeader
