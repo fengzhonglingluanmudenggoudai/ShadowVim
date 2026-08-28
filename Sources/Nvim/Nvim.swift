@@ -221,6 +221,23 @@ public final class Nvim {
 
     /// Registers a new Vim autocmd and observes when it is triggered.
     ///
+    /// When `unpack` is provided, the associated values will be unpacked to
+    /// the expected type.
+    public func autoCmdPublisher<UnpackedValue>(
+        name: String? = nil,
+        for events: [String],
+        args: [String],
+        unpack: @escaping ([Value]) -> UnpackedValue?
+    ) -> AnyPublisher<UnpackedValue, NvimError> {
+        guard case let .started(state) = state else {
+            return .fail(.notStarted)
+        }
+        return state.events.autoCmdPublisher(name: name, for: events, args: args, unpack: unpack)
+            .eraseToAnyPublisher()
+    }
+
+    /// Registers a new Vim autocmd and observes when it is triggered.
+    ///
     /// When `unpack` is provided, the argument values will be unpacked to the
     /// expected types.
     public func autoCmdPublisher<UnpackedValue>(
@@ -229,11 +246,7 @@ public final class Nvim {
         args: String...,
         unpack: @escaping ([Value]) -> UnpackedValue? = { $0 }
     ) -> AnyPublisher<UnpackedValue, NvimError> {
-        guard case let .started(state) = state else {
-            return .fail(.notStarted)
-        }
-        return state.events.autoCmdPublisher(name: name, for: events, args: args, unpack: unpack)
-            .eraseToAnyPublisher()
+        autoCmdPublisher(name: name, for: events, args: args, unpack: unpack)
     }
 
     // MARK: User commands and RPC requests

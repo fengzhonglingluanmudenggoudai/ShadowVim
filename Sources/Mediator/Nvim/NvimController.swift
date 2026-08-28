@@ -256,36 +256,56 @@ final class NvimController {
         return nvim.attachUI()
     }
 
-    /// This publisher is used to observe the Neovim mode and cursor position
-    /// changes.
+    /// Events which can change Nvim's current mode, cursor, or buffer.
     ///
-    /// The mode and the cursor must be observed together otherwise it causes
+    /// `BufEnter` is required because changing buffers does not always emit a
+    /// cursor or mode event (for example with `:buffer` or some mappings).
+    static let modeAndCursorEvents = [
+        "ModeChanged",
+        "CursorMoved",
+        "CursorMovedI",
+        "BufEnter",
+    ]
+
+    static let modeAndCursorArguments = [
+        "bufnr()",
+        "mode(1)",
+        "getcharpos('.')",
+        "getcharpos('v')",
+    ]
+
+    /// This publisher is used to observe the Neovim mode, cursor position, and
+    /// current-buffer changes.
+    ///
+    /// These values must be observed together otherwise it causes a
     /// synchronization issue with `flush` called before the cursor is updated.
     lazy var modeAndCursorPublisher: AnyPublisher<(Mode, NvimCursor), NvimError> =
         nvim.autoCmdPublisher(
             name: "mode-cursor",
-            for: "ModeChanged", "CursorMoved", "CursorMovedI",
-            args: "bufnr()", "mode(1)", "getcharpos('.')", "getcharpos('v')",
-            unpack: { params -> (Mode, NvimCursor)? in
-                guard
-                    params.count == 4,
-                    let buffer: BufferHandle = params[0].intValue,
-                    let mode = params[1].stringValue,
-                    let cursor = BuiltinFunctions.GetposResult(params[2]),
-                    let visual = BuiltinFunctions.GetposResult(params[3])
-                else {
-                    return nil
-                }
-                return (
-                    Mode(rawValue: mode) ?? .normal,
-                    NvimCursor(
-                        buffer: buffer,
-                        cursor: cursor.position,
-                        visual: visual.position
-                    )
-                )
-            }
+            for: Self.modeAndCursorEvents,
+            args: Self.modeAndCursorArguments,
+            unpack: Self.decodeModeAndCursor
         )
+
+    static func decodeModeAndCursor(_ params: [Value]) -> (Mode, NvimCursor)? {
+        guard
+            params.count == 4,
+            let buffer: BufferHandle = params[0].intValue,
+            let mode = params[1].stringValue,
+            let cursor = BuiltinFunctions.GetposResult(params[2]),
+            let visual = BuiltinFunctions.GetposResult(params[3])
+        else {
+            return nil
+        }
+        return (
+            Mode(rawValue: mode) ?? .normal,
+            NvimCursor(
+                buffer: buffer,
+                cursor: cursor.position,
+                visual: visual.position
+            )
+        )
+    }
 
     // MARK: - API
 
@@ -295,6 +315,21 @@ final class NvimController {
         }
 
         return buffers.edit(name: name, contents: contents, with: vim)
+    }
+
+    /// Forces `buffer` to become Nvim's current buffer.
+    ///
+    /// This is used to restore the Xcode-focused buffer after a navigation
+    /// destination cannot be focused. It deliberately performs no content or
+    /// cursor synchronization.
+    func reactivate(_ buffer: NvimBuffer) -> Async<Void, NvimError> {
+        guard let vim = nvim.vim else {
+            return .failure(.notStarted)
+        }
+
+        return vim.atomic { [buffers] vim in
+            buffers.activate(buffer: buffer.handle, force: true, with: vim)
+        }
     }
 
     func setLines(_ lines: [String], in buffer: NvimBuffer) -> Async<Void, NvimError> {

@@ -199,6 +199,38 @@ public final class BufferMediator {
         on(.nvimCursorDidChange(cursor))
     }
 
+    func focusForNavigation() -> Bool {
+        precondition(Thread.isMainThread)
+
+        guard
+            let element = uiElement,
+            element.isValid,
+            (try? element.get(.role)) == AXRole.textArea
+        else {
+            uiElement = nil
+            return false
+        }
+
+        do {
+            guard try element.isSettable(.focused) else {
+                return false
+            }
+            try element.set(.focused, value: true)
+            return true
+        } catch AX.AXError.invalidUIElement {
+            uiElement = nil
+            return false
+        } catch {
+            fail(error)
+            return false
+        }
+    }
+
+    func reactivateInNvim() {
+        nvimController.reactivate(nvimBuffer)
+            .get(onFailure: fail)
+    }
+
     private func subscribeToElementChanges(_ element: AXUIElement) {
         uiSubscriptions = []
 
@@ -465,6 +497,16 @@ public final class BufferMediator {
         } else {
             on(.didFail(error.equatable()))
         }
+    }
+}
+
+extension BufferMediator: BufferNavigationDestination {
+    var navigationBufferHandle: BufferHandle {
+        nvimHandle
+    }
+
+    func applyPendingNvimChanges() {
+        nvimDidFlush()
     }
 }
 

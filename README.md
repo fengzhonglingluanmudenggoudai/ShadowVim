@@ -136,23 +136,11 @@ As a workaround, you can add a custom mapping to your `init.vim` to retrigger yo
 map <A-`> <Cmd>SVPress <LT>A-`><CR>
 ```
 
-### Navigation with <kbd>C-o</kbd> and <kbd>C-i</kbd>
+### Cross-buffer navigation
 
-Cross-buffers navigation is not yet supported with ShadowVim. Therefore, it is recommended to override the <kbd>C-o</kbd> and <kbd>C-i</kbd> mappings to use Xcode's navigation instead.
+Neovim-driven buffer switches are reflected in Xcode. Commands such as <kbd>C-o</kbd>, <kbd>C-i</kbd>, `:buffer`, and `:bnext`, as well as mappings and plugins that change the current buffer, focus the matching Xcode source editor.
 
-```viml
-map <C-o> <Cmd>SVPress <LT>C-D-Left><CR>
-map <C-i> <Cmd>SVPress <LT>C-D-Right><CR>
-```
-
-Unfortunately, this won't work in read-only source editors. As a workaround, you can rebind **Go back** to <kbd>⌃O</kbd> and **Go forward** to <kbd>⌃I</kbd> in Xcode's **Key Bindings** preferences, then in Neovim:
-
-```viml
-map <C-o> <Cmd>SVPress <LT>C-o><CR>
-map <C-i> <Cmd>SVPress <LT>C-i><CR>
-```
-
-As `SVPress` is not recursive, this will perform the native Xcode navigation.
+A destination editor must already be mediated by ShadowVim: focus it in Xcode at least once before navigating to it through Neovim. ShadowVim does not open an unmediated file or create a new Xcode editor during navigation. If a destination is unavailable, ShadowVim keeps the current Xcode editor focused and restores its Neovim buffer.
 
 ### Mouse clicks
 

@@ -110,8 +110,8 @@ public final class NvimBuffers {
         return buffer
     }
 
-    private func activate(buffer: BufferHandle, with vim: Vim) -> Async<Void, NvimError> {
-        guard editedBuffer != buffer else {
+    func activate(buffer: BufferHandle, force: Bool = false, with vim: Vim) -> Async<Void, NvimError> {
+        guard force || editedBuffer != buffer else {
             return .success(())
         }
 

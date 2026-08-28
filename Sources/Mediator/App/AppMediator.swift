@@ -114,6 +114,44 @@ public final class AppMediator {
     private let commandLineMediator: CommandLineMediator
     private let focusedBufferSynchronizationCoordinator = FocusedBufferSynchronizationCoordinator()
 
+    private lazy var bufferNavigationCoordinator = BufferNavigationCoordinator(
+        destinations: { [weak self] in
+            guard let self = self else {
+                return []
+            }
+            return self.bufferMediators.values.map {
+                $0 as any BufferNavigationDestination
+            }
+        },
+        isApplicationFocused: { [weak self] in
+            guard
+                let self = self,
+                self.app.isActive,
+                self.isAppFocused,
+                case let .focused(buffer) = self.state
+            else {
+                return false
+            }
+            return buffer.uiElement?.hashValue ==
+                (self.appElement[.focusedUIElement] as AXUIElement?)?.hashValue
+        },
+        ringBell: {
+            NSSound.beep()
+        },
+        didNavigate: { [weak self] handle in
+            guard
+                let self = self,
+                let buffer = self.bufferMediator(for: handle)
+            else {
+                return
+            }
+            // Update routing immediately instead of waiting for the
+            // Accessibility focus notification, so the next input goes to the
+            // destination buffer.
+            self.on(.focus(buffer: buffer))
+        }
+    )
+
     private var state: AppState = .stopped
     private var bufferMediators: [BufferName: BufferMediator] = [:]
     private var subscriptions: Set<AnyCancellable> = []
@@ -162,6 +200,7 @@ public final class AppMediator {
     }
 
     public func stop() {
+        bufferNavigationCoordinator.stop()
         commandLineMediator.stop()
         nvimController.stop()
         subscriptions.removeAll()
@@ -169,9 +208,10 @@ public final class AppMediator {
         delegate?.appMediatorDidStop(self)
     }
 
-    /// Gates command-line presentation to the active supported application.
+    /// Gates active-application features to the supported frontmost app.
     func setCommandLinePresentationActive(_ active: Bool) {
         commandLineMediator.setActive(active)
+        bufferNavigationCoordinator.setApplicationActive(active)
     }
 
     private func on(_ event: AppState.Event) {
@@ -258,6 +298,7 @@ public final class AppMediator {
                     delegate?.appMediator(self, didFailWithError: error)
                 },
                 receiveValue: { [unowned self] mode, cursor in
+                    bufferNavigationCoordinator.nvimCurrentBufferDidChange(to: cursor.buffer)
                     for (_, buffer) in bufferMediators {
                         buffer.nvimModeDidChange(mode)
                     }
@@ -295,13 +336,37 @@ public final class AppMediator {
             let name = nameForElement(element),
             shouldPlugInElement(element, name: name)
         else {
+            bufferNavigationCoordinator.xcodeDidUnfocus()
             on(.unfocus)
             return
         }
 
+        let knownBuffer = bufferMediators[name]
+
+        // Setting AXFocused during Nvim-driven navigation generates the same
+        // notification as a user click. Consume it without activating or
+        // synchronizing Nvim again.
+        if
+            let knownBuffer = knownBuffer,
+            bufferNavigationCoordinator.consumeProgrammaticXcodeFocus(
+                to: knownBuffer.nvimHandle
+            )
+        {
+            on(.focus(buffer: knownBuffer))
+            return
+        }
+
+        bufferNavigationCoordinator.xcodeWillChangeFocus(
+            toKnownBuffer: knownBuffer?.nvimHandle
+        )
+
         editBuffer(for: element, name: name)
+            .onFailure { [weak self] _ in
+                self?.bufferNavigationCoordinator.xcodeFocusChangeDidFail()
+            }
             .forwardErrorToDelegate(of: self)
             .get { [self] mediator in
+                bufferNavigationCoordinator.xcodeDidChangeFocus(to: mediator.nvimHandle)
                 on(.focus(buffer: mediator))
             }
     }
@@ -381,9 +446,7 @@ extension AppMediator: NvimControllerDelegate {
         commandLineMediator.receive(event)
 
         if case .flush = event {
-            for (_, buffer) in bufferMediators {
-                buffer.nvimDidFlush()
-            }
+            bufferNavigationCoordinator.nvimDidFlush()
         }
     }
 
